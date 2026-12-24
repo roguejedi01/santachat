@@ -1,0 +1,15 @@
+# Render Blueprint for SantAI at santachat.fun
+services:
+  - type: web
+    name: santachat
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /healthz
+    domains:
+      - santachat.fun
+    envVars:
+      - key: KID_PASSWORD
+        value: hohoho
+      - key: SANTA_PASSWORD
+        value: workshop

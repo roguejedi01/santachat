@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1210">
+  <title>SantAI</title>
+  <meta name="description" content="Chat with Santa">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <canvas id="snow"></canvas>
+  <div class="scanlines"></div>
+  <div class="vignette"></div>
+
+  <div id="gate">
+    <form class="gate-card" id="gateForm">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hatg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f05a5a"></stop><stop offset="1" stop-color="#a3161f"></stop></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#14201b" stroke="#d9b35a" stroke-width="2"></circle><circle cx="32" cy="36" r="15" fill="#f6d3b8"></circle><circle cx="26.5" cy="34" r="1.8" fill="#2a1a14"></circle><circle cx="37.5" cy="34" r="1.8" fill="#2a1a14"></circle><path d="M20 38c2 9 22 9 24 0 0 10-6 15-12 15s-12-5-12-15z" fill="#fbfbfb"></path><path d="M26 41c2 3 10 3 12 0-1 4-11 4-12 0z" fill="#e8b4a0"></path><path d="M17 30c0-2 2-3 4-3h22c2 0 4 1 4 3s-2 3-4 3H21c-2 0-4-1-4-3z" fill="#fbfbfb"></path><path d="M21 28C24 15 33 9 45 8c-2 6-1 12 1 19z" fill="url(#hatg)"></path><circle cx="47" cy="8" r="4.5" fill="#fbfbfb"></circle><circle cx="32" cy="37.5" r="2.6" fill="#e89a8a"></circle></svg>
+      <h1>Sant<span class="ai">AI</span></h1>
+      <p id="gateLead">Enter the family password to talk to Santa.</p>
+      <div id="passwordStep">
+        <label for="kidPassword">Family password</label>
+        <input id="kidPassword" type="password" autocomplete="current-password">
+      </div>
+      <div id="nameStep" hidden>
+        <label for="firstName">Your first name</label>
+        <input id="firstName" type="text" autocomplete="given-name" maxlength="40">
+        <label for="familyName">Family name (optional)</label>
+        <input id="familyName" type="text" autocomplete="family-name" maxlength="40">
+      </div>
+      <button class="go" id="gateGo" type="submit">Continue</button>
+      <div class="gate-error" id="gateError"></div>
+      <div class="by">by <b>Naughtropic</b></div>
+    </form>
+  </div>
+
+  <div id="kid">
+    <header class="k-header">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hatg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f05a5a"></stop><stop offset="1" stop-color="#a3161f"></stop></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#14201b" stroke="#d9b35a" stroke-width="2"></circle><circle cx="32" cy="36" r="15" fill="#f6d3b8"></circle><circle cx="26.5" cy="34" r="1.8" fill="#2a1a14"></circle><circle cx="37.5" cy="34" r="1.8" fill="#2a1a14"></circle><path d="M20 38c2 9 22 9 24 0 0 10-6 15-12 15s-12-5-12-15z" fill="#fbfbfb"></path><path d="M26 41c2 3 10 3 12 0-1 4-11 4-12 0z" fill="#e8b4a0"></path><path d="M17 30c0-2 2-3 4-3h22c2 0 4 1 4 3s-2 3-4 3H21c-2 0-4-1-4-3z" fill="#fbfbfb"></path><path d="M21 28C24 15 33 9 45 8c-2 6-1 12 1 19z" fill="url(#hatg2)"></path><circle cx="47" cy="8" r="4.5" fill="#fbfbfb"></circle><circle cx="32" cy="37.5" r="2.6" fill="#e89a8a"></circle></svg>
+      <div class="brand">
+        <div class="name glitch" data-text="SantAI">Sant<span class="ai">AI</span></div>
+        <div class="sub">by <b id="kCompany">Naughtropic</b></div>
+      </div>
+      <div class="right">
+        <span class="pill"><span class="dot"></span><span id="kStatusPill">Santa is online</span></span>
+      </div>
+    </header>
+    <main class="chat" id="chat"><div class="thread" id="thread"></div></main>
+    <div class="composer-wrap">
+      <div class="composer">
+        <textarea id="kidInput" rows="1" placeholder="Tell Santa your wish…" autocomplete="off"></textarea>
+        <button class="iconbtn micbtn" id="micBtn" title="Voice mode" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><path d="M12 17v4"></path><path d="M8 21h8"></path></svg>
+        </button>
+        <button class="iconbtn sendbtn" id="kidSend" title="Send" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg>
+        </button>
+      </div>
+      <div class="disclaimer" id="disclaimer">SantAI can make mistakes. Always be nice, not naughty.</div>
+    </div>
+  </div>
+
+  <div id="voice">
+    <div class="voice-brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hatg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f05a5a"></stop><stop offset="1" stop-color="#a3161f"></stop></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#14201b" stroke="#d9b35a" stroke-width="2"></circle><circle cx="32" cy="36" r="15" fill="#f6d3b8"></circle><circle cx="26.5" cy="34" r="1.8" fill="#2a1a14"></circle><circle cx="37.5" cy="34" r="1.8" fill="#2a1a14"></circle><path d="M20 38c2 9 22 9 24 0 0 10-6 15-12 15s-12-5-12-15z" fill="#fbfbfb"></path><path d="M26 41c2 3 10 3 12 0-1 4-11 4-12 0z" fill="#e8b4a0"></path><path d="M17 30c0-2 2-3 4-3h22c2 0 4 1 4 3s-2 3-4 3H21c-2 0-4-1-4-3z" fill="#fbfbfb"></path><path d="M21 28C24 15 33 9 45 8c-2 6-1 12 1 19z" fill="url(#hatg3)"></path><circle cx="47" cy="8" r="4.5" fill="#fbfbfb"></circle><circle cx="32" cy="37.5" r="2.6" fill="#e89a8a"></circle></svg>
+      <span class="glitch" data-text="SantAI">SantAI</span>
+    </div>
+    <div class="orb-wrap"><div class="ring"></div><div class="ring"></div><div class="ring"></div><div class="orb"></div></div>
+    <div class="wave" id="wave"></div>
+    <div class="voice-label" id="voiceLabel">Santa is listening…</div>
+    <div class="voice-sub" id="voiceSub">Voice mode · speak anytime</div>
+    <button class="voice-close" id="voiceClose" title="End voice mode" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+    </button>
+  </div>
+
+  <div id="escape">
+    <div class="noise"></div>
+    <div class="bars" id="bars"></div>
+    <div class="content" id="escapeContent"></div>
+  </div>
+
+  <script src="/kid.js"></script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1210">
+  <title>SantAI Operator</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="santaGate">
+    <form class="gate-card" id="santaGateForm">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hatg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f05a5a"></stop><stop offset="1" stop-color="#a3161f"></stop></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#14201b" stroke="#d9b35a" stroke-width="2"></circle><circle cx="32" cy="36" r="15" fill="#f6d3b8"></circle><circle cx="26.5" cy="34" r="1.8" fill="#2a1a14"></circle><circle cx="37.5" cy="34" r="1.8" fill="#2a1a14"></circle><path d="M20 38c2 9 22 9 24 0 0 10-6 15-12 15s-12-5-12-15z" fill="#fbfbfb"></path><path d="M26 41c2 3 10 3 12 0-1 4-11 4-12 0z" fill="#e8b4a0"></path><path d="M17 30c0-2 2-3 4-3h22c2 0 4 1 4 3s-2 3-4 3H21c-2 0-4-1-4-3z" fill="#fbfbfb"></path><path d="M21 28C24 15 33 9 45 8c-2 6-1 12 1 19z" fill="url(#hatg)"></path><circle cx="47" cy="8" r="4.5" fill="#fbfbfb"></circle><circle cx="32" cy="37.5" r="2.6" fill="#e89a8a"></circle></svg>
+      <h1>SantAI Operator</h1>
+      <p>This window is not filmed. Enter the Santa password.</p>
+      <label for="santaPassword">Santa password</label>
+      <input id="santaPassword" type="password" autocomplete="current-password">
+      <button class="go" type="submit">Open operator desk</button>
+      <div class="gate-error" id="santaGateError"></div>
+    </form>
+  </div>
+
+  <div id="santa">
+    <header class="s-header" id="sHeader">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hatg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f05a5a"></stop><stop offset="1" stop-color="#a3161f"></stop></linearGradient></defs><circle cx="32" cy="32" r="31" fill="#14201b" stroke="#d9b35a" stroke-width="2"></circle><circle cx="32" cy="36" r="15" fill="#f6d3b8"></circle><circle cx="26.5" cy="34" r="1.8" fill="#2a1a14"></circle><circle cx="37.5" cy="34" r="1.8" fill="#2a1a14"></circle><path d="M20 38c2 9 22 9 24 0 0 10-6 15-12 15s-12-5-12-15z" fill="#fbfbfb"></path><path d="M26 41c2 3 10 3 12 0-1 4-11 4-12 0z" fill="#e8b4a0"></path><path d="M17 30c0-2 2-3 4-3h22c2 0 4 1 4 3s-2 3-4 3H21c-2 0-4-1-4-3z" fill="#fbfbfb"></path><path d="M21 28C24 15 33 9 45 8c-2 6-1 12 1 19z" fill="url(#hatg2)"></path><circle cx="47" cy="8" r="4.5" fill="#fbfbfb"></circle><circle cx="32" cy="37.5" r="2.6" fill="#e89a8a"></circle></svg>
+      <h1>SantAI · Operator</h1>
+      <span class="tag">Santa window (not filmed)</span>
+      <span class="status" id="sStatus">connecting…</span>
+    </header>
+    <div class="sound-banner" id="soundBanner">Tap anywhere to enable the new-message sound.</div>
+    <div class="s-shell">
+      <aside class="s-sessions" id="sessionList">
+        <h2>Kids chatting</h2>
+        <div id="sessionRows"><div class="s-empty">Waiting for a kid to join…</div></div>
+      </aside>
+      <div class="s-main">
+        <div class="s-left">
+          <div class="s-chat" id="sChat"><div class="s-empty">Pick a kid on the left, or wait for someone to join.</div></div>
+          <div class="s-compose">
+            <textarea id="sReply" placeholder="Type Santa's reply…  (Ctrl+Enter to send)"></textarea>
+            <div class="s-row">
+              <button class="btn primary" id="sSend" type="button">Send reply</button>
+              <label for="sDelay">Delay (sec)</label>
+              <input type="number" id="sDelay" min="0" max="120" step="0.5" value="0">
+              <button class="btn" id="sSendLater" title="Queue the reply to send after the delay" type="button">Send after delay</button>
+              <button class="btn" id="sCancelQueue" style="display:none" type="button">Cancel queued</button>
+              <button class="btn" id="sDeleteLast" type="button" disabled>Delete last reply</button>
+              <span class="queued" id="sQueued"></span>
+            </div>
+            <div class="s-row">
+              <label><input type="checkbox" id="sAutoThink" checked> Show "thinking" on kid screen when a kid message arrives</label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="s-side">
+        <div class="card">
+          <h3>Scene controls</h3>
+          <div class="grid">
+            <button class="btn" id="cVoice" type="button">Voice mode: OFF</button>
+            <button class="btn" id="cSpeak" type="button">Santa speaking: OFF</button>
+            <button class="btn danger" id="cEvil" type="button">Evil mode: OFF</button>
+            <button class="btn" id="cThink" type="button">Show thinking</button>
+            <button class="btn gold" id="cEscape" type="button">▶ Escape sequence</button>
+            <button class="btn" id="cEscapeStop" type="button">Stop escape</button>
+            <button class="btn" id="cClear" type="button">Clear chat</button>
+            <button class="btn" id="cReset" type="button">Reset everything</button>
+          </div>
+          <div class="hint">Shortcuts (click outside a text box first): <b>Shift+E</b> evil mode · <b>Shift+V</b> voice mode · <b>Shift+S</b> speaking · <b>Shift+X</b> escape · <b>Shift+T</b> thinking · <b>Shift+C</b> clear chat · <b>Shift+D</b> delete last reply · <b>Esc</b> close voice/escape.</div>
+        </div>
+        <div class="card">
+          <h3>All kids</h3>
+          <button class="btn danger" id="cEvilAll" type="button" style="width:100%">Evil mode for every kid: OFF</button>
+          <div class="hint">Turns the red glitch look on or off for every open chat.</div>
+        </div>
+        <div class="card">
+          <h3>Company name</h3>
+          <div class="s-row">
+            <input type="text" id="cCompany" style="flex:1">
+            <button class="btn" id="cCompanyApply" type="button">Apply</button>
+          </div>
+          <div class="hint">Changes the "by …" subtitle on every kid screen live.</div>
+        </div>
+        <div class="card">
+          <h3>Quick replies</h3>
+          <div class="presets" id="presets"></div>
+          <div class="hint">Click to load into the reply box, edit if needed, then send.</div>
+        </div>
+        <div class="card">
+          <h3>Evil quick replies</h3>
+          <div class="presets" id="presetsEvil"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/santa.js"></script>
+</body>
+</html>
