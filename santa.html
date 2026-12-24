@@ -27,7 +27,8 @@
       <span class="tag">Santa window (not filmed)</span>
       <span class="status" id="sStatus">connecting…</span>
     </header>
-    <div class="sound-banner" id="soundBanner">Tap anywhere to enable the new-message sound.</div>
+    <div class="sound-banner" id="soundBanner">Tap anywhere to enable sound (new-message ding and kids' voice messages).</div>
+    <div class="clip-banner" id="clipBanner"></div>
     <div class="s-shell">
       <aside class="s-sessions" id="sessionList">
         <h2>Kids chatting</h2>
@@ -59,6 +60,7 @@
           <div class="grid">
             <button class="btn" id="cVoice" type="button">Voice mode: OFF</button>
             <button class="btn" id="cSpeak" type="button">Santa speaking: OFF</button>
+            <button class="btn" id="cSpeakReplies" type="button" title="Read Santa's replies aloud on the kid device, even when voice mode is off">Speak replies aloud: OFF</button>
             <button class="btn danger" id="cEvil" type="button">Evil mode: OFF</button>
             <button class="btn" id="cThink" type="button">Show thinking</button>
             <button class="btn gold" id="cEscape" type="button">▶ Escape sequence</button>
@@ -66,6 +68,8 @@
             <button class="btn" id="cClear" type="button">Clear chat</button>
             <button class="btn" id="cReset" type="button">Reset everything</button>
           </div>
+          <div class="hint" id="voiceEngine"></div>
+          <div class="hint">Kids' 🎤 voice messages play here automatically. "Speak replies aloud" makes the kid device read your replies in Santa's voice (voice mode always does).</div>
           <div class="hint">Shortcuts (click outside a text box first): <b>Shift+E</b> evil mode · <b>Shift+V</b> voice mode · <b>Shift+S</b> speaking · <b>Shift+X</b> escape · <b>Shift+T</b> thinking · <b>Shift+C</b> clear chat · <b>Shift+D</b> delete last reply · <b>Esc</b> close voice/escape.</div>
         </div>
         <div class="card">

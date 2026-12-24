@@ -20,6 +20,84 @@ let lastUnreadTotal = 0;
 let audioReady = false;
 let pollTimer = null;
 
+// ---- kid voice clips ----
+const seenVoiceIds = new Set();
+let voiceBaselineDone = false;
+const clipQueue = [];
+let clipPlaying = false;
+let clipPlayer = null;
+let chatSignature = "";
+
+function voiceLabel(m) {
+  const secs = m.duration ? " · " + Math.max(1, Math.round(m.duration)) + "s" : "";
+  return "🎤 Voice message" + secs;
+}
+
+function noteVoiceClips() {
+  const fresh = [];
+  for (const s of overview.sessions) {
+    for (const id of s.voiceIds || []) {
+      if (seenVoiceIds.has(id)) continue;
+      seenVoiceIds.add(id);
+      if (voiceBaselineDone) fresh.push({ id, sessionId: s.id, name: s.firstName });
+    }
+  }
+  voiceBaselineDone = true;
+  for (const c of fresh) clipQueue.push(c);
+  pumpClips();
+}
+
+function pumpClips() {
+  if (clipPlaying || !clipQueue.length) return;
+  if (!audioReady) {
+    $("soundBanner").classList.add("show");
+    return;
+  }
+  const c = clipQueue.shift();
+  clipPlaying = true;
+  if (!clipPlayer) {
+    clipPlayer = new Audio();
+    clipPlayer.setAttribute("playsinline", "");
+  }
+  const done = () => {
+    clipPlaying = false;
+    clipPlayer.onended = null;
+    clipPlayer.onerror = null;
+    setClipBanner("");
+    pumpClips();
+  };
+  clipPlayer.onended = done;
+  clipPlayer.onerror = done;
+  clipPlayer.src = "/api/santa/clip/" + encodeURIComponent(c.id);
+  setClipBanner("🔊 Playing voice message from " + (c.name || "kid") + "…");
+  const p = clipPlayer.play();
+  if (p && p.catch)
+    p.catch(() => {
+      // autoplay blocked: put it back and ask for a click
+      clipQueue.unshift(c);
+      clipPlaying = false;
+      audioReady = false;
+      $("soundBanner").classList.add("show");
+      setClipBanner("");
+    });
+  setTimeout(() => {
+    if (clipPlaying && clipPlayer.ended) done();
+  }, 70000);
+}
+
+function setClipBanner(text) {
+  const el = $("clipBanner");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("show", !!text);
+}
+
+function unlockAudio() {
+  audioReady = true;
+  $("soundBanner").classList.remove("show");
+  pumpClips();
+}
+
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -46,6 +124,7 @@ function showDesk() {
   $("santa").style.display = "flex";
   $("santaGate").style.display = "none";
   startPolling();
+  showVoiceEngine();
 }
 
 function ping() {
@@ -67,11 +146,6 @@ function ping() {
     osc.start();
     osc.stop(ctx.currentTime + 0.16);
   } catch (e) {}
-}
-
-function unlockAudio() {
-  audioReady = true;
-  $("soundBanner").classList.remove("show");
 }
 
 function timeLabel(t) {
@@ -124,6 +198,22 @@ function renderChat() {
     $("sDeleteLast").disabled = true;
     return;
   }
+  const sig =
+    (session ? session.id : "") +
+    "|" +
+    (session ? session.messages.map((m) => m.id).join(",") : "") +
+    "|" +
+    (session && session.thinking ? "t" : "") +
+    "|" +
+    (session ? session.firstName : "");
+  const rebuild = sig !== chatSignature;
+  chatSignature = sig;
+  const keepScroll = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const prevTop = box.scrollTop;
+  if (!rebuild) {
+    updateChatControls();
+    return;
+  }
   if (!session.messages.length) {
     box.innerHTML = '<div class="s-empty">No messages yet. Waiting for ' + esc(session.firstName) + "…</div>";
     $("sDeleteLast").disabled = true;
@@ -138,7 +228,13 @@ function renderChat() {
           " · " +
           timeLabel(m.t) +
           "</div>" +
-          esc(m.text) +
+          (m.kind === "voice"
+            ? '<div class="s-voice"><span>' +
+              esc(voiceLabel(m)) +
+              '</span><audio controls preload="auto" src="/api/santa/clip/' +
+              encodeURIComponent(m.id) +
+              '"></audio></div>'
+            : esc(m.text)) +
           "</div>",
       )
       .join("");
@@ -149,8 +245,16 @@ function renderChat() {
     d.textContent = "Kid screen is showing the thinking status…";
     box.appendChild(d);
   }
-  box.scrollTop = box.scrollHeight;
+  if (keepScroll) box.scrollTop = box.scrollHeight;
+  else box.scrollTop = prevTop;
 
+  updateChatControls();
+}
+
+function updateChatControls() {
+  if (!session) return;
+  $("cSpeakReplies").textContent = "Speak replies aloud: " + (session.speakReplies ? "ON" : "OFF");
+  $("cSpeakReplies").classList.toggle("on", !!session.speakReplies);
   $("cVoice").textContent = "Voice mode: " + (session.voice ? "ON" : "OFF");
   $("cVoice").classList.toggle("on", session.voice);
   $("cSpeak").textContent = "Santa speaking: " + (session.speaking ? "ON" : "OFF");
@@ -184,6 +288,7 @@ async function refreshOverview() {
   if (unreadTotal > lastUnreadTotal) ping();
   lastUnreadTotal = unreadTotal;
   overview = data;
+  noteVoiceClips();
   renderSessions();
   renderChrome();
   if (!selectedId && data.sessions[0]) openSession(data.sessions[0].id);
@@ -289,6 +394,7 @@ $("sReply").addEventListener("keydown", (e) => {
 });
 $("sAutoThink").onchange = () => control("autoThink", $("sAutoThink").checked);
 $("cVoice").onclick = () => control("voice");
+$("cSpeakReplies").onclick = () => control("speakReplies");
 $("cSpeak").onclick = () => control("speaking");
 $("cEvil").onclick = () => control("evil");
 $("cThink").onclick = () => control("thinking");
@@ -351,6 +457,15 @@ window.addEventListener("keydown", (e) => {
 
 document.addEventListener("click", unlockAudio, { once: true });
 document.addEventListener("keydown", unlockAudio, { once: true });
+
+async function showVoiceEngine() {
+  try {
+    const info = await api("/api/santa/audio-info");
+    $("voiceEngine").textContent = info.tts
+      ? "Santa voice: ElevenLabs (Mr. Claus) is set up."
+      : "Santa voice: browser voice (no ElevenLabs key set on the server).";
+  } catch (e) {}
+}
 
 (async function boot() {
   try {

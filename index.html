@@ -69,6 +69,14 @@
     <div class="wave" id="wave"></div>
     <div class="voice-label" id="voiceLabel">Santa is listening…</div>
     <div class="voice-sub" id="voiceSub">Voice mode · speak anytime</div>
+    <div class="ptt-wrap">
+      <button class="ptt" id="pttBtn" type="button" aria-label="Record a voice message for Santa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><path d="M12 17v4"></path><path d="M8 21h8"></path></svg>
+        <span id="pttLabel">Tap to talk</span>
+      </button>
+      <div class="ptt-status" id="pttStatus"></div>
+      <div class="ptt-hint">Hold the button while you talk, or tap once to start and tap again to send.</div>
+    </div>
     <button class="voice-close" id="voiceClose" title="End voice mode" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
     </button>

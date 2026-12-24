@@ -12,6 +12,12 @@ const DATA_DIR = path.join(ROOT, "data");
 const DATA_FILE = path.join(DATA_DIR, "santai.json");
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY = 32 * 1024;
+const MAX_AUDIO_BODY = 2 * 1024 * 1024; // kid voice clips: about 2 MB
+const MAX_CLIPS_PER_SESSION = 20;
+const MAX_TTS_CACHE = 60;
+const MAX_CLIP_MEMORY = 80 * 1024 * 1024;
+const ELEVEN_BASE = (process.env.ELEVENLABS_API_BASE || "https://api.elevenlabs.io").replace(/\/+$/, "");
+const DEFAULT_VOICE_ID = "uDsPstFWFBUXjIBimV7s"; // Mr. Claus - The Classic Jolly Santa
 
 const KID_AUTH = "santai_kid";
 const KID_SESSION = "santai_session";
@@ -56,6 +62,29 @@ function startWorker() {
   let db = loadDb();
   let saveChain = Promise.resolve();
   const attempts = new Map();
+  const clips = new Map(); // clipId -> { sessionId, mime, data, t }
+  const ttsCache = new Map(); // messageId -> mp3 Buffer
+
+  setInterval(pruneAudio, 60 * 1000).unref();
+
+  function pruneAudio() {
+    const live = new Map(db.sessions.map((s) => [s.id, new Set(s.messages.map((m) => m.id))]));
+    for (const [id, clip] of clips) {
+      const ids = live.get(clip.sessionId);
+      if (!ids || !ids.has(id)) clips.delete(id);
+    }
+    for (const id of [...ttsCache.keys()]) {
+      let found = false;
+      for (const ids of live.values()) if (ids.has(id)) found = true;
+      if (!found) ttsCache.delete(id);
+    }
+  }
+
+  function clipMemory() {
+    let total = 0;
+    for (const clip of clips.values()) total += clip.data.length;
+    return total;
+  }
 
   process.on("uncaughtException", (err) => {
     console.error("SantAI recovered from an error:", err && err.stack ? err.stack : err);
@@ -107,8 +136,9 @@ function startWorker() {
 
   async function handleApi(req, res, url, method) {
     const cookies = parseCookies(req.headers.cookie);
-    const body = method === "POST" ? await readBody(req) : null;
-    if (method === "POST" && body === null) return send(res, 400, { error: "That request could not be read." });
+    const isClipUpload = method === "POST" && url.pathname === "/api/kid/audio";
+    const body = method === "POST" && !isClipUpload ? await readBody(req) : null;
+    if (method === "POST" && !isClipUpload && body === null) return send(res, 400, { error: "That request could not be read." });
 
     if (method === "POST" && url.pathname === "/api/kid/login") {
       return login(req, res, "kid", body);
@@ -157,6 +187,17 @@ function startWorker() {
         await saveDb();
         return send(res, 200, { state });
       }
+      if (isClipUpload) {
+        return handleClipUpload(req, res, session, url);
+      }
+      if ((method === "GET" || method === "HEAD") && url.pathname.startsWith("/api/kid/clip/")) {
+        const clip = clips.get(decodeURIComponent(url.pathname.slice("/api/kid/clip/".length)));
+        if (!clip || clip.sessionId !== session.id) return send(res, 404, { error: "That voice message is gone." });
+        return sendAudio(req, res, clip.data, clip.mime);
+      }
+      if ((method === "GET" || method === "HEAD") && url.pathname.startsWith("/api/kid/tts/")) {
+        return handleTts(req, res, session, decodeURIComponent(url.pathname.slice("/api/kid/tts/".length)));
+      }
       if (method === "POST" && url.pathname === "/api/kid/voice") {
         const on = body && typeof body.on === "boolean" ? body.on : !session.voice;
         session.voice = on;
@@ -190,6 +231,15 @@ function startWorker() {
         }
         await saveDb();
         return send(res, 200, listSessions());
+      }
+
+      if ((method === "GET" || method === "HEAD") && url.pathname === "/api/santa/audio-info") {
+        return send(res, 200, { tts: ttsAvailable(), voiceId: voiceId(), model: ttsModel(), clips: clips.size });
+      }
+      if ((method === "GET" || method === "HEAD") && url.pathname.startsWith("/api/santa/clip/")) {
+        const clip = clips.get(decodeURIComponent(url.pathname.slice("/api/santa/clip/".length)));
+        if (!clip) return send(res, 404, { error: "That voice message is gone." });
+        return sendAudio(req, res, clip.data, clip.mime);
       }
 
       const match = url.pathname.match(/^\/api\/santa\/session\/([^/]+)(?:\/(reply|queue|control))?$/);
@@ -244,6 +294,166 @@ function startWorker() {
     }
 
     return send(res, 404, { error: "Not found." });
+  }
+
+  function sniffAudioMime(buf, declared) {
+    if (!buf || buf.length < 12) return null;
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return "audio/webm";
+    if (buf.toString("latin1", 4, 8) === "ftyp") return "audio/mp4";
+    if (buf.toString("latin1", 0, 4) === "OggS") return "audio/ogg";
+    if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WAVE") return "audio/wav";
+    if (buf.toString("latin1", 0, 3) === "ID3" || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return "audio/mpeg";
+    const d = String(declared || "").split(";")[0].trim().toLowerCase();
+    if (d === "audio/mp4" || d === "audio/x-m4a" || d === "audio/aac") return "audio/mp4";
+    return null;
+  }
+
+  function readRawBody(req, limit) {
+    return new Promise((resolve) => {
+      const chunks = [];
+      let size = 0;
+      let tooBig = false;
+      req.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > limit) {
+          tooBig = true;
+          chunks.length = 0;
+          return;
+        }
+        if (!tooBig) chunks.push(chunk);
+      });
+      req.on("end", () => resolve(tooBig ? "too-big" : Buffer.concat(chunks)));
+      req.on("error", () => resolve(null));
+    });
+  }
+
+  async function handleClipUpload(req, res, session, url) {
+    const raw = await readRawBody(req, Math.ceil(MAX_AUDIO_BODY * 1.5));
+    if (raw === null) return send(res, 400, { error: "The recording could not be read." });
+    if (raw === "too-big") return send(res, 413, { error: "That recording is too long." });
+    let data = raw;
+    let declared = String(req.headers["content-type"] || "");
+    if (declared.includes("application/json")) {
+      try {
+        const parsed = JSON.parse(raw.toString("utf8"));
+        declared = typeof parsed.mime === "string" ? parsed.mime : "";
+        data = Buffer.from(String(parsed.audio || "").replace(/^data:[^,]*,/, ""), "base64");
+      } catch {
+        return send(res, 400, { error: "The recording could not be read." });
+      }
+    }
+    if (data.length > MAX_AUDIO_BODY) return send(res, 413, { error: "That recording is too long." });
+    if (data.length < 200) return send(res, 400, { error: "That recording was too short." });
+    const mime = sniffAudioMime(data, declared);
+    if (!mime) return send(res, 415, { error: "That recording format is not supported." });
+
+    flushQueue(session);
+    const now = Date.now();
+    const id = uid();
+    const duration = Math.max(0, Math.min(600, Number(url.searchParams.get("duration")) || 0));
+    clips.set(id, { sessionId: session.id, mime, data, t: now });
+
+    // keep only the last MAX_CLIPS_PER_SESSION clips of this chat, and cap total memory
+    const mine = [...clips.entries()].filter(([, c]) => c.sessionId === session.id);
+    while (mine.length > MAX_CLIPS_PER_SESSION) clips.delete(mine.shift()[0]);
+    while (clipMemory() > MAX_CLIP_MEMORY && clips.size > 1) clips.delete(clips.keys().next().value);
+
+    session.messages.push({ id, role: "kid", kind: "voice", text: "🎤 Voice message", mime, duration, t: now });
+    session.lastMessageAt = now;
+    session.lastSeenAt = now;
+    session.unread = (Number(session.unread) || 0) + 1;
+    session.thinking = session.autoThink !== false;
+    session.rev += 1;
+    const state = kidState(session, true);
+    await saveDb();
+    return send(res, 200, { ok: true, id, state });
+  }
+
+  function sendAudio(req, res, data, mime) {
+    const headers = {
+      "content-type": mime,
+      "accept-ranges": "bytes",
+      "cache-control": "private, no-store",
+    };
+    const range = String(req.headers.range || "").match(/^bytes=(\d*)-(\d*)$/);
+    if (range && (range[1] || range[2])) {
+      let start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
+      let end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
+      if (start >= data.length || start > end) {
+        res.writeHead(416, { ...headers, "content-range": "bytes */" + data.length });
+        return res.end();
+      }
+      res.writeHead(206, { ...headers, "content-range": "bytes " + start + "-" + end + "/" + data.length, "content-length": end - start + 1 });
+      return res.end(req.method === "HEAD" ? undefined : data.subarray(start, end + 1));
+    }
+    res.writeHead(200, { ...headers, "content-length": data.length });
+    res.end(req.method === "HEAD" ? undefined : data);
+  }
+
+  function ttsKey() {
+    return (process.env.ELEVENLABS_API_KEY || "").trim();
+  }
+  function ttsAvailable() {
+    return Boolean(ttsKey());
+  }
+  function voiceId() {
+    return (process.env.ELEVENLABS_VOICE_ID || "").trim() || DEFAULT_VOICE_ID;
+  }
+  function ttsModel() {
+    return (process.env.ELEVENLABS_MODEL || "").trim() || "eleven_multilingual_v2";
+  }
+
+  function speakableText(text) {
+    return String(text || "")
+      .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 1500);
+  }
+
+  const ttsPending = new Map();
+
+  async function elevenLabsTts(text) {
+    const u = ELEVEN_BASE + "/v1/text-to-speech/" + encodeURIComponent(voiceId()) + "?output_format=mp3_44100_128";
+    const response = await fetch(u, {
+      method: "POST",
+      headers: { "xi-api-key": ttsKey(), "content-type": "application/json", accept: "audio/mpeg" },
+      body: JSON.stringify({
+        text,
+        model_id: ttsModel(),
+        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true },
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error("ElevenLabs " + response.status + ": " + detail.slice(0, 200));
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  async function handleTts(req, res, session, messageId) {
+    const message = session.messages.find((m) => m.id === messageId && m.role === "santa");
+    if (!message) return send(res, 404, { error: "That reply is gone." });
+    if (!ttsAvailable()) return send(res, 200, { fallback: true, reason: "no-key", text: speakableText(message.text) });
+    if (ttsCache.has(messageId)) return sendAudio(req, res, ttsCache.get(messageId), "audio/mpeg");
+    const text = speakableText(message.text);
+    if (!text) return send(res, 200, { fallback: true, reason: "empty", text: "" });
+    try {
+      if (!ttsPending.has(messageId)) {
+        ttsPending.set(
+          messageId,
+          elevenLabsTts(text).finally(() => ttsPending.delete(messageId)),
+        );
+      }
+      const mp3 = await ttsPending.get(messageId);
+      ttsCache.set(messageId, mp3);
+      while (ttsCache.size > MAX_TTS_CACHE) ttsCache.delete(ttsCache.keys().next().value);
+      return sendAudio(req, res, mp3, "audio/mpeg");
+    } catch (err) {
+      console.error("Santa voice failed, kid will use the browser voice:", err && err.message ? err.message : err);
+      return send(res, 200, { fallback: true, reason: "error", text });
+    }
   }
 
   async function login(req, res, role, body) {
@@ -331,6 +541,7 @@ function startWorker() {
       thinking: false,
       voice: false,
       speaking: false,
+      speakReplies: false,
       evil: Boolean(db.evilAll),
       autoThink: true,
       escapeActive: false,
@@ -367,6 +578,8 @@ function startWorker() {
       thinking: Boolean(session.thinking),
       voice: Boolean(session.voice),
       speaking: Boolean(session.speaking),
+      speakReplies: Boolean(session.speakReplies),
+      tts: ttsAvailable(),
       evil: Boolean(session.evil),
       escape: {
         active: Boolean(session.escapeActive),
@@ -433,6 +646,7 @@ function startWorker() {
           evil: Boolean(session.evil),
           escape: Boolean(session.escapeActive),
           queued: Boolean(session.queuedText),
+          voiceIds: session.messages.filter((m) => m.kind === "voice").map((m) => m.id),
         };
       });
     return { company: db.company, evilAll: Boolean(db.evilAll), sessions, now: Date.now() };
@@ -447,6 +661,8 @@ function startWorker() {
       const on = typeof value === "boolean" ? value : !session.speaking;
       session.speaking = on;
       if (on) session.voice = true;
+    } else if (action === "speakReplies") {
+      session.speakReplies = typeof value === "boolean" ? value : !session.speakReplies;
     } else if (action === "evil") {
       session.evil = typeof value === "boolean" ? value : !session.evil;
     } else if (action === "thinking") {
@@ -476,6 +692,7 @@ function startWorker() {
       session.thinking = false;
       session.voice = false;
       session.speaking = false;
+      session.speakReplies = false;
       session.evil = Boolean(db.evilAll);
       session.escapeActive = false;
       session.escapeId = null;

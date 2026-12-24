@@ -106,7 +106,14 @@ function addKidMessageEl(m) {
   el.className = "msg kid";
   el.dataset.id = m.id;
   el.innerHTML = '<div class="bubble"></div>';
-  el.querySelector(".bubble").textContent = m.text;
+  const bubble = el.querySelector(".bubble");
+  if (m.kind === "voice") {
+    bubble.classList.add("voice-bubble");
+    const secs = m.duration ? " · " + Math.max(1, Math.round(m.duration)) + "s" : "";
+    bubble.innerHTML = '<span class="vb-icon">🎤</span><span>Voice message' + secs + "</span>";
+  } else {
+    bubble.textContent = m.text;
+  }
   $("thread").appendChild(el);
 }
 
@@ -256,7 +263,8 @@ function renderKid(prev, force) {
   }
 
   $("voice").classList.toggle("on", !!state.voice);
-  $("voice").classList.toggle("speaking", !!state.speaking);
+  $("voice").classList.toggle("speaking", !!state.speaking || localSpeaking);
+  $("voice").classList.toggle("recording", recState === "recording" || recState === "starting");
   $("voiceLabel").textContent = state.speaking ? "Santa is speaking…" : "Santa is listening…";
   $("voiceSub").textContent = state.evil
     ? state.speaking
@@ -265,6 +273,17 @@ function renderKid(prev, force) {
     : state.speaking
       ? "Voice mode · Santa is talking"
       : "Voice mode · speak anytime";
+
+  $("voice").classList.toggle("speaking", !!state.speaking || localSpeaking);
+  if (localSpeaking && !state.speaking) setLocalSpeaking(true);
+
+  if (needsRebuild) {
+    // page (re)load or chat cleared: don't replay old replies
+    for (const m of state.messages) spokenIds.add(m.id);
+    if (!firstRender) stopSantaSpeech();
+  } else {
+    queueSantaSpeech(newOnes);
+  }
 
   renderEscape(prev, needsRebuild && firstRender);
   firstRender = false;
@@ -410,6 +429,9 @@ async function kidSend() {
 }
 
 async function toggleVoice() {
+  unlockKidAudio();
+  if (state.voice && recState !== "idle") stopRecording(false);
+  if (state.voice) stopSantaSpeech();
   try {
     const data = await api("/api/kid/voice", { method: "POST", body: JSON.stringify({}) });
     if (data.state) applyState(data.state);
@@ -418,6 +440,7 @@ async function toggleVoice() {
 
 $("gateForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  unlockKidAudio();
   $("gateError").textContent = "";
   try {
     if (!$("passwordStep").hidden) {
@@ -452,6 +475,36 @@ $("kidInput").addEventListener("keydown", (e) => {
 $("kidSend").onclick = kidSend;
 $("micBtn").onclick = toggleVoice;
 $("voiceClose").onclick = toggleVoice;
+
+(() => {
+  const btn = $("pttBtn");
+  if (!btn) return;
+  if (!canRecord()) {
+    btn.disabled = true;
+    setPttStatus("Recording needs https and a browser with microphone support.", "err");
+  }
+  btn.addEventListener("pointerdown", (e) => {
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch (err) {}
+    pttDown(e);
+  });
+  btn.addEventListener("pointerup", pttUp);
+  btn.addEventListener("pointercancel", pttCancel);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  btn.addEventListener("keydown", (e) => {
+    if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+      e.preventDefault();
+      unlockKidAudio();
+      if (recState === "recording") stopRecording(true);
+      else if (recState === "idle") startRecording();
+    }
+  });
+  // leaving voice mode or the page stops an unfinished recording
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && recState !== "idle") stopRecording(false);
+  });
+})();
 
 (() => {
   const w = $("wave");
@@ -521,3 +574,380 @@ $("voiceClose").onclick = toggleVoice;
     showGate("password");
   }
 })();
+
+// ---------------------------------------------------------------------------
+// Voice: kid voice clips (record + send) and spoken Santa replies.
+// ---------------------------------------------------------------------------
+const MAX_RECORD_MS = 60000;
+const TAP_MS = 350;
+
+let kidAudioUnlocked = false;
+let santaAudio = null; // <audio> element reused for ElevenLabs mp3 replies
+let recState = "idle"; // idle | starting | recording | stopping
+let recorder = null;
+let micStream = null;
+let recChunks = [];
+let recStartedAt = 0;
+let recTimer = null;
+let recTick = null;
+let recCancelled = false;
+let pttDownAt = 0;
+let pttHoldMode = false;
+const spokenIds = new Set();
+let speechQueue = [];
+let speechBusy = false;
+let localSpeaking = false;
+let speechToken = 0;
+
+function canRecord() {
+  return Boolean(
+    typeof navigator !== "undefined" &&
+      navigator.mediaDevices &&
+      navigator.mediaDevices.getUserMedia &&
+      typeof window.MediaRecorder !== "undefined",
+  );
+}
+
+function unlockKidAudio() {
+  if (kidAudioUnlocked) return;
+  kidAudioUnlocked = true;
+  try {
+    if (!santaAudio) {
+      santaAudio = new Audio();
+      santaAudio.preload = "auto";
+      santaAudio.setAttribute("playsinline", "");
+    }
+    // 0.05 s of silence, played inside the user gesture, unlocks later playback on iOS.
+    santaAudio.src =
+      "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAAAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+    const p = santaAudio.play();
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+  try {
+    if (window.speechSynthesis) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    }
+  } catch (e) {}
+}
+
+function pickRecordMime() {
+  const types = ["audio/mp4", "audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  if (typeof MediaRecorder.isTypeSupported !== "function") return "";
+  for (const t of types) {
+    try {
+      if (MediaRecorder.isTypeSupported(t)) return t;
+    } catch (e) {}
+  }
+  return "";
+}
+
+function setPttStatus(text, kind) {
+  const el = $("pttStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "ptt-status" + (kind ? " " + kind : "");
+}
+
+function updatePttUi() {
+  const btn = $("pttBtn");
+  if (!btn) return;
+  const recording = recState === "recording" || recState === "starting";
+  btn.classList.toggle("recording", recording);
+  btn.classList.toggle("sending", recState === "stopping");
+  $("pttLabel").textContent = recording ? "Tap to send" : recState === "stopping" ? "Sending…" : "Tap to talk";
+  if (recording) {
+    const secs = Math.floor((Date.now() - recStartedAt) / 1000);
+    setPttStatus("🔴 Recording " + secs + "s · tap again to send", "rec");
+  }
+}
+
+async function startRecording() {
+  if (recState !== "idle") return;
+  if (!canRecord()) {
+    setPttStatus("This browser can't record audio. Type your message instead.", "err");
+    return;
+  }
+  recState = "starting";
+  recCancelled = false;
+  updatePttUi();
+  setPttStatus("Getting the microphone ready…");
+  stopSantaSpeech();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    recState = "idle";
+    updatePttUi();
+    setPttStatus("Microphone not allowed. Allow the mic for this site, or type instead.", "err");
+    return;
+  }
+  if (recCancelled || recState !== "starting") {
+    stream.getTracks().forEach((t) => t.stop());
+    recState = "idle";
+    updatePttUi();
+    setPttStatus("");
+    return;
+  }
+  micStream = stream;
+  const mime = pickRecordMime();
+  try {
+    recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  } catch (e) {
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch (e2) {
+      stream.getTracks().forEach((t) => t.stop());
+      recState = "idle";
+      updatePttUi();
+      setPttStatus("This browser can't record audio. Type your message instead.", "err");
+      return;
+    }
+  }
+  recChunks = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size) recChunks.push(e.data);
+  };
+  recorder.onstop = onRecordingStopped;
+  recorder.start(250);
+  recStartedAt = Date.now();
+  recState = "recording";
+  updatePttUi();
+  recTick = setInterval(updatePttUi, 500);
+  recTimer = setTimeout(() => stopRecording(true), MAX_RECORD_MS);
+}
+
+function stopRecording(send) {
+  if (recState === "starting") {
+    if (!send) recCancelled = true;
+    return;
+  }
+  if (recState !== "recording") return;
+  recState = "stopping";
+  recCancelled = !send;
+  clearTimeout(recTimer);
+  clearInterval(recTick);
+  updatePttUi();
+  try {
+    recorder.stop();
+  } catch (e) {
+    onRecordingStopped();
+  }
+}
+
+async function onRecordingStopped() {
+  const duration = (Date.now() - recStartedAt) / 1000;
+  const type = (recorder && recorder.mimeType) || (recChunks[0] && recChunks[0].type) || "audio/webm";
+  const blob = new Blob(recChunks, { type });
+  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  micStream = null;
+  recorder = null;
+  recChunks = [];
+  const send = !recCancelled;
+  recState = "idle";
+  updatePttUi();
+  if (!send) {
+    setPttStatus("");
+    return;
+  }
+  if (blob.size < 300 || duration < 0.4) {
+    setPttStatus("That was too short. Hold the button while you talk, or tap it and talk.", "err");
+    return;
+  }
+  if (blob.size > 2 * 1024 * 1024) {
+    setPttStatus("That recording is too long. Try a shorter one.", "err");
+    return;
+  }
+  setPttStatus("Sending to Santa…");
+  try {
+    const res = await fetch("/api/kid/audio?duration=" + duration.toFixed(1), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": blob.type || "application/octet-stream" },
+      body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not send");
+    if (data.state) applyState(data.state);
+    setPttStatus("✅ Sent to Santa!", "ok");
+    setTimeout(() => {
+      if ($("pttStatus") && $("pttStatus").textContent === "✅ Sent to Santa!") setPttStatus("");
+    }, 3000);
+  } catch (err) {
+    setPttStatus("Couldn't send that. Try again.", "err");
+  }
+}
+
+function pttDown(e) {
+  e.preventDefault();
+  unlockKidAudio();
+  if (recState === "recording") {
+    // second tap while recording (tap-to-toggle mode) sends it
+    pttDownAt = 0;
+    stopRecording(true);
+    return;
+  }
+  if (recState !== "idle") return;
+  pttDownAt = Date.now();
+  pttHoldMode = false;
+  startRecording();
+}
+
+function pttUp(e) {
+  if (e) e.preventDefault();
+  if (!pttDownAt) return;
+  const held = Date.now() - pttDownAt;
+  pttDownAt = 0;
+  if (held >= TAP_MS) {
+    // hold-to-talk: releasing sends
+    pttHoldMode = true;
+    stopRecording(true);
+  }
+  // short tap: keep recording until the next tap
+}
+
+function pttCancel() {
+  if (pttDownAt && Date.now() - pttDownAt >= TAP_MS) {
+    pttDownAt = 0;
+    stopRecording(true);
+  } else {
+    pttDownAt = 0;
+  }
+}
+
+// ---- spoken Santa replies ----
+function shouldSpeak(m) {
+  return m.role === "santa" && (state.voice || state.speakReplies);
+}
+
+function queueSantaSpeech(messages) {
+  for (const m of messages) {
+    if (m.role !== "santa" || spokenIds.has(m.id)) continue;
+    spokenIds.add(m.id);
+    if (shouldSpeak(m)) speechQueue.push(m);
+  }
+  pumpSpeech();
+}
+
+async function pumpSpeech() {
+  if (speechBusy || !speechQueue.length) return;
+  const m = speechQueue.shift();
+  speechBusy = true;
+  const token = ++speechToken;
+  setLocalSpeaking(true);
+  try {
+    let played = false;
+    if (state.tts !== false) played = await playSantaMp3(m.id, token);
+    if (!played && token === speechToken) await speakWithBrowser(m.text, token);
+  } catch (e) {}
+  if (token === speechToken) {
+    speechBusy = false;
+    if (speechQueue.length) pumpSpeech();
+    else setLocalSpeaking(false);
+  }
+}
+
+function setLocalSpeaking(on) {
+  localSpeaking = on;
+  $("voice").classList.toggle("speaking", !!state.speaking || localSpeaking);
+  if (localSpeaking && !state.speaking) {
+    $("voiceLabel").textContent = "Santa is speaking…";
+    $("voiceSub").textContent = state.evil ? "Voice mode · ELF PROTOCOL" : "Voice mode · Santa is talking";
+  } else if (!localSpeaking && !state.speaking) {
+    $("voiceLabel").textContent = "Santa is listening…";
+    $("voiceSub").textContent = state.evil ? "Voice mode · listening to everything" : "Voice mode · speak anytime";
+  }
+}
+
+async function playSantaMp3(id, token) {
+  let res;
+  try {
+    res = await fetch("/api/kid/tts/" + encodeURIComponent(id), { credentials: "same-origin" });
+  } catch (e) {
+    return false;
+  }
+  const type = res.headers.get("content-type") || "";
+  if (!res.ok || !type.startsWith("audio/")) return false;
+  const blob = await res.blob();
+  if (token !== speechToken) return true;
+  const url = URL.createObjectURL(blob);
+  if (!santaAudio) {
+    santaAudio = new Audio();
+    santaAudio.setAttribute("playsinline", "");
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      santaAudio.onended = null;
+      santaAudio.onerror = null;
+      URL.revokeObjectURL(url);
+      resolve(ok);
+    };
+    santaAudio.onended = () => done(true);
+    santaAudio.onerror = () => done(false);
+    santaAudio.src = url;
+    const p = santaAudio.play();
+    if (p && p.catch) p.catch(() => done(false));
+    // safety: never hang the queue
+    setTimeout(() => {
+      if (!settled && santaAudio.paused && santaAudio.currentTime === 0) done(false);
+    }, 4000);
+    setTimeout(() => done(true), 90000);
+  });
+}
+
+function pickSantaVoice() {
+  if (!window.speechSynthesis) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  const prefs = [/santa/i, /daniel/i, /arthur/i, /google uk english male/i, /alex/i, /fred/i, /male/i];
+  for (const re of prefs) {
+    const v = voices.find((x) => re.test(x.name) && /^en/i.test(x.lang || "en"));
+    if (v) return v;
+  }
+  return voices.find((x) => /^en/i.test(x.lang || "")) || null;
+}
+
+function speakWithBrowser(text, token) {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve();
+    const clean = String(text || "").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").trim();
+    if (!clean) return resolve();
+    const u = new SpeechSynthesisUtterance(clean);
+    const v = pickSantaVoice();
+    if (v) u.voice = v;
+    u.pitch = 0.55;
+    u.rate = 0.85;
+    u.volume = 1;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      resolve();
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
+    } catch (e) {
+      finish();
+    }
+    setTimeout(finish, 4000 + clean.length * 140);
+  });
+}
+
+function stopSantaSpeech() {
+  speechQueue = [];
+  speechToken++;
+  speechBusy = false;
+  try {
+    if (santaAudio) santaAudio.pause();
+  } catch (e) {}
+  try {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch (e) {}
+  if (localSpeaking) setLocalSpeaking(false);
+}

@@ -13,3 +13,9 @@ services:
         value: hohoho
       - key: SANTA_PASSWORD
         value: workshop
+      # ElevenLabs key for Santa's spoken replies. Enter it in the Render dashboard; never commit it.
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      # Mr. Claus - The Classic Jolly Santa (same voice as the trailer Santa lines)
+      - key: ELEVENLABS_VOICE_ID
+        value: uDsPstFWFBUXjIBimV7s
